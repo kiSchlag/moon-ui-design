@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Moon</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.6s ease;
+  }
+  body.dark { background: #07070C; color: #999; }
+  body.light { background: #F2F0EC; color: #666; }
+  canvas { display: block; }
+  .hero { margin-bottom: 32px; }
+  .sizes { display: flex; gap: 32px; align-items: flex-end; margin-bottom: 36px; }
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .cell span { font-size: 10px; opacity: 0.3; }
+  .controls { display: flex; gap: 8px; }
+  button {
+    padding: 7px 18px; border: 1px solid rgba(128,128,128,0.2);
+    border-radius: 4px; background: transparent; color: inherit;
+    font-size: 12px; cursor: pointer; transition: all 0.2s;
+  }
+  button:hover { border-color: rgba(128,128,128,0.45); }
+  button.on { border-color: rgba(200,180,140,0.45); background: rgba(200,180,140,0.07); }
+</style>
+</head>
+<body class="dark">
+
+<div class="hero"><canvas id="c0" width="512" height="512" style="width:192px;height:192px"></canvas></div>
+<div class="sizes">
+  <div class="cell"><canvas id="c1" width="64"  height="64"  style="width:16px;height:16px"></canvas><span>16</span></div>
+  <div class="cell"><canvas id="c2" width="96"  height="96"  style="width:24px;height:24px"></canvas><span>24</span></div>
+  <div class="cell"><canvas id="c3" width="128" height="128" style="width:32px;height:32px"></canvas><span>32</span></div>
+  <div class="cell"><canvas id="c4" width="192" height="192" style="width:48px;height:48px"></canvas><span>48</span></div>
+  <div class="cell"><canvas id="c5" width="256" height="256" style="width:64px;height:64px"></canvas><span>64</span></div>
+</div>
+<div class="controls">
+  <button id="bI" class="on" onclick="setS('idle')">Idle</button>
+  <button id="bG" onclick="setS('gen')">Generating</button>
+  <button onclick="toggleTheme()">Light / Dark</button>
+</div>
+
+<!-- ============================================================ -->
+<!-- VERTEX SHADER                                                 -->
+<!-- ============================================================ -->
+<script id="vs" type="x-shader/x-vertex">
+  attribute vec2 aPos;
+  varying vec2 vUV;
+  void main() {
+    vUV = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+  }
+</script>
+
+<!-- ============================================================ -->
+<!-- FRAGMENT SHADER — per-pixel moon illumination                 -->
+<!-- ============================================================ -->
+<script id="fs" type="x-shader/x-fragment">
+  precision highp float;
+
+  varying vec2 vUV;
+
+  uniform float uGlow;     // 0..1 inner glow amount
+  uniform float uShimmer;  // 0..1 edge shimmer pulse
+  uniform float uDark;     // 1 = dark mode, 0 = light mode
+  uniform float uPx;       // pixel size in UV space
+
+  // --- Constants ---
+  const float PI = 3.14159265;
+  const float R = 0.42;          // outer radius
+  const float r = 0.357;         // inner radius (0.85 * R)
+  const float offX = 0.147;      // shadow offset (0.35 * R)
+  const float TILT = 0.2618;     // 15 degrees in radians
+
+  // Rotate 2D point
+  vec2 rot(vec2 p, float a) {
+    float c = cos(a), s = sin(a);
+    return vec2(c*p.x - s*p.y, s*p.x + c*p.y);
+  }
+
+  void main() {
+    // Center and normalize coordinates
+    vec2 uv = vUV - 0.5;
+
+    // Apply tilt rotation
+    vec2 p = rot(uv, -TILT);
+
+    // Pixel size for anti-aliasing (resolution-independent)
+    float px = uPx * 1.5;
+
+    // === SDF GEOMETRY ===
+    float dOuter = length(p) - R;                      // distance to outer circle
+    float dInner = length(p - vec2(offX, 0.0)) - r;    // distance to shadow circle
+    float dCrescent = max(dOuter, -dInner);             // crescent SDF
+
+    // Masks
+    float crescentMask = 1.0 - smoothstep(-px, px, dCrescent);
+    float moonMask = 1.0 - smoothstep(-px, px * 0.5, dOuter);    // full moon disc
+    float darkMask = smoothstep(-px, px * 2.0, dCrescent);        // dark side of moon
+    float darkMoonMask = darkMask * moonMask;                      // dark side within disc
+
+    // === CRESCENT FACE ===
+    // Gradient: brighter near terminator (inner edge), dimmer at outer limb
+    float faceLum = mix(0.78, 1.0, smoothstep(-R * 0.8, offX * 1.2, p.x));
+
+    // Warm silver face color
+    vec3 faceLight = vec3(0.96, 0.94, 0.91);  // light mode
+    vec3 faceDark  = vec3(0.92, 0.90, 0.86);  // dark mode
+    vec3 faceBase = mix(faceLight, faceDark, uDark);
+    vec3 faceColor = faceBase * faceLum;
+
+    // Slight warm tint toward terminator
+    faceColor = mix(faceColor, faceColor * vec3(1.01, 1.0, 0.97), smoothstep(-R, offX, p.x));
+
+    // === LUMINOUS TERMINATOR EDGE ===
+    // Distance to the shadow circle boundary (the terminator line)
+    float dTerm = abs(dInner);
+
+    // Only glow on the crescent side and near the boundary
+    float termSide = 1.0 - smoothstep(-px * 2.0, px * 4.0, dInner); // stronger on lit side
+    float nearOuter = 1.0 - smoothstep(-px, R * 0.15, dOuter);       // fade near moon edge
+
+    // Multi-layer emission
+    float edgeSharp = exp(-dTerm / (px * 2.5)) * 0.9;          // tight bright core
+    float edgeMed   = exp(-dTerm / (R * 0.06)) * 0.55;         // medium glow
+    float edgeWide  = exp(-dTerm / (R * 0.16)) * 0.25;         // wide soft halo
+
+    float edgeTotal = (edgeSharp + edgeMed + edgeWide) * termSide * nearOuter;
+
+    // Edge color: cool white
+    vec3 edgeColor = vec3(1.0, 0.99, 0.97);
+
+    // Shimmer boost (idle state)
+    edgeTotal *= (1.0 + uShimmer * 0.35);
+
+    // Intensify during glow
+    edgeTotal *= (1.0 + uGlow * 0.25);
+
+    // === EDGE BLEED INTO DARK SIDE ===
+    float bleedDist = max(0.0, -dInner); // distance into dark side from terminator
+    float bleed = exp(-bleedDist / (R * 0.1)) * darkMoonMask * 0.08;
+    bleed *= (1.0 + uGlow * 4.0); // much stronger during inner glow
+
+    // === EARTHSHINE ===
+    float esBase = mix(0.018, 0.012, uDark);     // base earthshine
+    float esBoost = uGlow * 0.15;                  // much more visible during glow
+    float earthshine = (esBase + esBoost) * darkMoonMask;
+
+    // Earthshine color
+    vec3 esColor = mix(vec3(0.35, 0.33, 0.30), vec3(0.75, 0.72, 0.68), uDark);
+
+    // === INNER GLOW (THE AI LIGHT SOURCE) ===
+    // Warm point light inside the dark area
+    vec2 glowCenter = vec2(offX * 1.5, 0.0); // center of the dark region
+    float dGlow = length(p - glowCenter);
+
+    // Volumetric falloff — Gaussian
+    float glowCore = exp(-dGlow * dGlow / (R * R * 0.12)) * 0.9;
+    float glowMid  = exp(-dGlow * dGlow / (R * R * 0.28)) * 0.45;
+    float glowWide = exp(-dGlow * dGlow / (R * R * 0.55)) * 0.18;
+    float innerGlow = (glowCore + glowMid + glowWide) * darkMoonMask * uGlow;
+
+    // Glow color: warm
+    vec3 glowColor = vec3(0.96, 0.91, 0.82);
+
+    // During peak glow, the full moon disc becomes faintly visible
+    float discReveal = moonMask * uGlow * 0.04;
+
+    // === OUTER EDGE SOFTNESS ===
+    // The outer silhouette fades softly instead of hard clipping
+    float outerSoft = 1.0 - smoothstep(-px * 0.3, px * 3.0, dOuter);
+
+    // === COMPOSITE ===
+    vec3 color = vec3(0.0);
+    float alpha = 0.0;
+
+    // Background hint (disc reveal during glow)
+    vec3 discColor = mix(vec3(0.3, 0.28, 0.25), vec3(0.6, 0.57, 0.53), uDark);
+    color += discColor * discReveal;
+    alpha += discReveal;
+
+    // Earthshine
+    color += esColor * earthshine;
+    alpha += earthshine * 1.5;
+
+    // Inner glow
+    color += glowColor * innerGlow;
+    alpha += innerGlow;
+
+    // Edge bleed
+    color += edgeColor * bleed * 0.7;
+    alpha += bleed;
+
+    // Crescent face
+    color += faceColor * crescentMask;
+    alpha += crescentMask;
+
+    // Luminous edge emission (additive — sits on top)
+    color += edgeColor * edgeTotal;
+    alpha += edgeTotal * 0.7;
+
+    // Apply outer softness to everything
+    alpha *= outerSoft;
+    color *= outerSoft;
+
+    // Clamp
+    alpha = clamp(alpha, 0.0, 1.0);
+    color = clamp(color, 0.0, 1.0);
+
+    gl_FragColor = vec4(color, alpha);
+  }
+</script>
+
+<!-- ============================================================ -->
+<!-- JAVASCRIPT — WebGL setup, animation, controls                 -->
+<!-- ============================================================ -->
+<script>
+// ---- WebGL helpers ----
+function initGL(canvas) {
+  const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: false, antialias: false });
+  if (!gl) return null;
+
+  // Compile shaders
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(s));
+      return null;
+    }
+    return s;
+  }
+
+  const vs = compile(gl.VERTEX_SHADER, document.getElementById('vs').textContent);
+  const fs = compile(gl.FRAGMENT_SHADER, document.getElementById('fs').textContent);
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    console.error(gl.getProgramInfoLog(prog));
+    return null;
+  }
+  gl.useProgram(prog);
+
+  // Full-screen quad
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  // Uniforms
+  const uGlow    = gl.getUniformLocation(prog, 'uGlow');
+  const uShimmer = gl.getUniformLocation(prog, 'uShimmer');
+  const uDark    = gl.getUniformLocation(prog, 'uDark');
+  const uPx      = gl.getUniformLocation(prog, 'uPx');
+
+  // Blending for transparent background
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  return { gl, uGlow, uShimmer, uDark, uPx };
+}
+
+// ---- State ----
+let state = 'idle';   // idle | gen | fade
+let darkMode = 1;
+let glowVal = 0;      // current glow 0..1
+let glowPhase = 0;    // time within glow cycle
+let shimmerVal = 0;   // current shimmer 0..1
+let shimmerTimer = 0;
+let nextShimmer = 12 + Math.random() * 8;
+
+// ---- Instances ----
+const ids = ['c0','c1','c2','c3','c4','c5'];
+const instances = [];
+
+ids.forEach(id => {
+  const canvas = document.getElementById(id);
+  const inst = initGL(canvas);
+  if (inst) {
+    inst.canvas = canvas;
+    instances.push(inst);
+  }
+});
+
+// ---- Animation ----
+let last = 0;
+
+function tick(ts) {
+  const dt = last ? (ts - last) / 1000 : 0.016;
+  last = ts;
+
+  // Update glow
+  if (state === 'gen') {
+    glowPhase += dt;
+    const cycle = 7.5;
+    const t = (glowPhase % cycle) / cycle;
+
+    if (t < 0.33) {
+      // Rise — ease-out (fast start, decelerates)
+      const p = t / 0.33;
+      glowVal = 1.0 - Math.pow(1.0 - p, 2.8);
+    } else if (t < 0.44) {
+      // Hold
+      glowVal = 1.0;
+    } else if (t < 0.84) {
+      // Fall — slow, lingering
+      const p = (t - 0.44) / 0.40;
+      glowVal = 1.0 - Math.pow(p, 1.5);
+    } else {
+      // Pause
+      glowVal = 0;
+    }
+  } else if (state === 'fade') {
+    glowVal *= Math.pow(0.08, dt); // exponential decay
+    if (glowVal < 0.003) { glowVal = 0; state = 'idle'; document.getElementById('bI').classList.add('on'); }
+  } else {
+    glowVal = 0;
+  }
+
+  // Update shimmer
+  shimmerVal *= Math.pow(0.005, dt); // fast decay
+  if (state === 'idle') {
+    shimmerTimer += dt;
+    if (shimmerTimer >= nextShimmer) {
+      shimmerVal = 1.0;
+      shimmerTimer = 0;
+      nextShimmer = 12 + Math.random() * 8;
+    }
+  }
+
+  // Render all instances
+  instances.forEach(inst => {
+    const { gl, uGlow, uShimmer, uDark, uPx, canvas } = inst;
+    const w = canvas.width;
+    const h = canvas.height;
+
+    gl.viewport(0, 0, w, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    gl.uniform1f(uGlow, glowVal);
+    gl.uniform1f(uShimmer, shimmerVal);
+    gl.uniform1f(uDark, darkMode);
+    gl.uniform1f(uPx, 1.0 / Math.min(w, h));
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  });
+
+  requestAnimationFrame(tick);
+}
+
+requestAnimationFrame(tick);
+
+// ---- Controls ----
+function setS(s) {
+  document.getElementById('bI').classList.remove('on');
+  document.getElementById('bG').classList.remove('on');
+  if (s === 'gen') {
+    state = 'gen';
+    glowPhase = 0;
+    document.getElementById('bG').classList.add('on');
+  } else {
+    state = (state === 'gen') ? 'fade' : 'idle';
+    if (state === 'idle') document.getElementById('bI').classList.add('on');
+  }
+}
+
+function toggleTheme() {
+  darkMode = 1 - darkMode;
+  document.body.classList.toggle('dark', darkMode > 0.5);
+  document.body.classList.toggle('light', darkMode < 0.5);
+}
+</script>
+</body>
+</html>

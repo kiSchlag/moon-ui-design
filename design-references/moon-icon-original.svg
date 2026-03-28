@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <!-- Crescent clipping: outer circle minus inner circle offset -->
+    <clipPath id="crescent-clip">
+      <path d="
+        M 32,2
+        a 30,30 0 1,1 0,60
+        a 30,30 0 1,1 0,-60
+        Z
+        M 42.4,8.8
+        a 25.5,25.5 0 1,0 0,46.4
+        a 25.5,25.5 0 1,0 0,-46.4
+        Z
+      " fill-rule="evenodd"/>
+    </clipPath>
+
+    <!-- Face gradient: bright at terminator (right/inner edge), dimmer at outer limb -->
+    <linearGradient id="face-gradient" x1="0.2" y1="0" x2="0.9" y2="0">
+      <stop offset="0%" stop-color="#E2DDD5"/>
+      <stop offset="70%" stop-color="#EDEAD4"/>
+      <stop offset="100%" stop-color="#F5F0E8"/>
+    </linearGradient>
+
+    <!-- Inner glow: warm radial from the center of the dark area -->
+    <radialGradient id="inner-glow-gradient" cx="0.58" cy="0.5" r="0.42" fx="0.58" fy="0.5">
+      <stop offset="0%" stop-color="#F5E6D0" stop-opacity="1"/>
+      <stop offset="50%" stop-color="#F5E6D0" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#F5E6D0" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Edge glow blur -->
+    <filter id="edge-glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="1.8"/>
+    </filter>
+
+    <!-- Outer edge softness -->
+    <filter id="outer-soft" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="0.6"/>
+    </filter>
+
+    <!-- Shimmer filter for idle state -->
+    <filter id="shimmer-filter" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="2.5"/>
+    </filter>
+  </defs>
+
+  <!-- Rotation group: 15deg clockwise tilt for northern latitude feel -->
+  <g transform="rotate(15, 32, 32)">
+
+    <!-- Layer 1: Earthshine ghost — the whole moon, barely visible -->
+    <circle cx="32" cy="32" r="29.5" fill="none" stroke="#888" stroke-width="0.3" opacity="0.04" class="earthshine"/>
+
+    <!-- Layer 2: Inner glow — warm light from within the dark side (hidden by default) -->
+    <circle cx="37" cy="32" r="27" fill="url(#inner-glow-gradient)" opacity="0" class="inner-glow"/>
+
+    <!-- Layer 3: Crescent face with gradient -->
+    <circle cx="32" cy="32" r="30" fill="url(#face-gradient)" clip-path="url(#crescent-clip)" filter="url(#outer-soft)" class="crescent-face"/>
+
+    <!-- Layer 4: Luminous terminator edge — the brightest element -->
+    <!-- Inner arc of the crescent (the concave curve where dark meets light) -->
+    <path
+      d="M 42.4,8.8 a 25.5,25.5 0 0,1 0,46.4"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="1.2"
+      opacity="0.85"
+      filter="url(#edge-glow)"
+      class="luminous-edge"
+    />
+
+    <!-- Layer 4b: Sharp luminous edge on top of glow for definition -->
+    <path
+      d="M 42.4,8.8 a 25.5,25.5 0 0,1 0,46.4"
+      fill="none"
+      stroke="#FDFBF7"
+      stroke-width="0.5"
+      opacity="0.9"
+      class="luminous-edge-sharp"
+    />
+
+    <!-- Layer 5: Edge bleed into dark side — dawn spilling over ridges -->
+    <path
+      d="M 42.4,8.8 a 25.5,25.5 0 0,1 0,46.4"
+      fill="none"
+      stroke="#F5F0E8"
+      stroke-width="3"
+      opacity="0.08"
+      filter="url(#shimmer-filter)"
+      class="edge-bleed"
+    />
+
+  </g>
+</svg>
